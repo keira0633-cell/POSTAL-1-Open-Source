@@ -68,7 +68,7 @@ jobs:
           LOCAL_SHARED_LIBRARIES := SDL2
           LOCAL_CPP_FEATURES := exceptions rtti
           LOCAL_CFLAGS := -fsigned-char -w -O2 -DPLATFORM_UNIX -DPLATFORM_ANDROID -DLOCALE=US -DTARGET=POSTAL_2015 -DALLOW_TWINSTICK -DNDEBUG -D_NDEBUG
-          LOCAL_CPPFLAGS := -std=gnu++11
+          LOCAL_CPPFLAGS := -std=gnu++11 -Wno-c++11-narrowing
           LOCAL_C_INCLUDES := $(LOCAL_PATH) \
             $(LOCAL_PATH)/RSPiX \
             $(LOCAL_PATH)/RSPiX/Inc \
