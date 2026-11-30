@@ -50,6 +50,36 @@ jobs:
           sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" android/app/build.gradle
           sed -i 's/>Game</>Postal 1</' android/app/src/main/res/values/strings.xml
           sed -i 's|<application|<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|android:name="SDLActivity"|android:name="com.postal1.port.PostalActivity"|' android/app/src/main/AndroidManifest.xml
+
+          mkdir -p android/app/src/main/java/com/postal1/port
+          cat > android/app/src/main/java/com/postal1/port/PostalActivity.java <<'JAVA'
+          package com.postal1.port;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.Settings;
+          import android.widget.Toast;
+          import org.libsdl.app.SDLActivity;
+
+          public class PostalActivity extends SDLActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                      Toast.makeText(this, "Tum dosyalara erisim iznini ver, sonra oyunu yeniden ac", Toast.LENGTH_LONG).show();
+                      try {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+                      } catch (Exception e) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                      }
+                  }
+              }
+          }
+          JAVA
 
           cd android/app/jni/postal
           MK=""
@@ -148,13 +178,11 @@ jobs:
             echo "=== disa acik semboller ==="
             "$NM" -D "$SO" | grep -E ' (SDL_main|main)$' || echo "SDL_main ve main sembolu YOK"
           fi
-          echo "=== manifest izni ==="
-          grep -n "MANAGE_EXTERNAL" android/app/src/main/AndroidManifest.xml || echo "izin satiri YOK"
+          echo "=== manifest ==="
+          grep -nE 'uses-permission|activity|android:name' android/app/src/main/AndroidManifest.xml | head -20 || true
           cd android/app/jni/postal || exit 0
           echo "=== main tanimlari ==="
           grep -rnE '^(int|void) +(SDL_)?main *\(' --include=*.cpp --include=*.c . | head -5 || true
-          echo "=== SDL.h include eden dosyalar ==="
-          grep -rlE 'include *[<"]SDL(_main)?\.h[>"]' --include=*.cpp --include=*.h . | head -10 || true
           echo "=== yol ile ilgili ==="
           grep -rnE 'chdir|getcwd|SDL_GetBasePath|SDL_GetPrefPath' --include=*.cpp --include=*.h . | head -20 || true
 
