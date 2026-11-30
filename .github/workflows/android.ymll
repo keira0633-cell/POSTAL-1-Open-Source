@@ -1,0 +1,119 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Accept SDK licenses
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Prepare Android project
+        shell: bash
+        run: |
+          git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          rm -rf /tmp/SDL/.git
+          cp -r /tmp/SDL/android-project android
+          cp -r /tmp/SDL android/app/jni/SDL
+          rm -rf android/app/jni/src
+          mkdir android/app/jni/postal
+          rsync -a --exclude=/android --exclude=/.git --exclude=/.github --exclude=/SDL2 ./ android/app/jni/postal/
+
+          cat > android/app/jni/Application.mk <<'EOF'
+          APP_ABI := arm64-v8a
+          APP_PLATFORM := android-21
+          APP_STL := c++_static
+          EOF
+
+          sed -i 's/applicationId "org.libsdl.app"/applicationId "com.postal1.port"/' android/app/build.gradle
+          sed -i 's/android-19/android-21/g; s/minSdkVersion 19/minSdkVersion 21/' android/app/build.gradle
+          sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" android/app/build.gradle
+          sed -i 's/>Game</>Postal 1</' android/app/src/main/res/values/strings.xml
+
+          cd android/app/jni/postal
+          MK=$(ls makefile Makefile GNUmakefile 2>/dev/null | head -n1)
+          echo "Kullanilan makefile: $MK"
+          { printf 'LOCAL_SRC_FILES := '; grep -E '^[[:space:]]+[A-Za-z0-9_./]+\.cpp' "$MK" | tr -d ' \t\r\\' | tr '\n' ' '; echo; } > sources.mk
+          echo "Kaynak dosyasi sayisi: $(grep -o '\.cpp' sources.mk | wc -l)"
+          for f in $(sed 's/^LOCAL_SRC_FILES := //' sources.mk); do [ -f "$f" ] || echo "EKSIK DOSYA: $f"; done
+
+          cat > Android.mk <<'EOF'
+          LOCAL_PATH := $(call my-dir)
+          include $(CLEAR_VARS)
+          LOCAL_MODULE := main
+          LOCAL_SHARED_LIBRARIES := SDL2
+          LOCAL_CPP_FEATURES := exceptions rtti
+          LOCAL_CFLAGS := -fsigned-char -w -O2 -DPLATFORM_UNIX -DPLATFORM_ANDROID -DLOCALE=US -DTARGET=POSTAL_2015 -DALLOW_TWINSTICK -DNDEBUG -D_NDEBUG
+          LOCAL_CPPFLAGS := -std=gnu++11
+          LOCAL_C_INCLUDES := $(LOCAL_PATH) \
+            $(LOCAL_PATH)/RSPiX \
+            $(LOCAL_PATH)/RSPiX/Inc \
+            $(LOCAL_PATH)/RSPiX/Src \
+            $(LOCAL_PATH)/RSPiX/Src/BLUE \
+            $(LOCAL_PATH)/RSPiX/Src/BLUE/unix \
+            $(LOCAL_PATH)/RSPiX/Src/CYAN \
+            $(LOCAL_PATH)/RSPiX/Src/CYAN/Unix \
+            $(LOCAL_PATH)/RSPiX/Src/ORANGE \
+            $(LOCAL_PATH)/RSPiX/Src/ORANGE/CDT \
+            $(LOCAL_PATH)/RSPiX/Src/ORANGE/GameLib \
+            $(LOCAL_PATH)/RSPiX/Src/ORANGE/File \
+            $(LOCAL_PATH)/RSPiX/Src/GREEN/Image \
+            $(LOCAL_PATH)/WishPiX \
+            $(LOCAL_PATH)/WishPiX/Spry
+          include $(LOCAL_PATH)/sources.mk
+          LOCAL_LDLIBS := -llog -landroid
+          include $(BUILD_SHARED_LIBRARY)
+          EOF
+
+      - name: Build APK
+        shell: bash
+        working-directory: android
+        run: |
+          chmod +x gradlew || true
+          if [ -x ./gradlew ]; then
+            ./gradlew --no-daemon assembleDebug 2>&1 | tee ../build.log
+          else
+            gradle --no-daemon assembleDebug 2>&1 | tee ../build.log
+          fi
+
+      - name: Show errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -nE "error:|fatal error|undefined reference|What went wrong" -A2 build.log | head -80 || true
+          echo "=== Son satirlar ==="
+          tail -30 build.log
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: postal1-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+      - name: Publish release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk postal1-debug.apk
+          gh release create "build-${{ github.run_number }}" postal1-debug.apk --title "Build ${{ github.run_number }}" --notes "Postal 1 Android debug build"
