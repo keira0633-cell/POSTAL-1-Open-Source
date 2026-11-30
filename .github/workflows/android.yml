@@ -51,8 +51,12 @@ jobs:
           sed -i 's/>Game</>Postal 1</' android/app/src/main/res/values/strings.xml
 
           cd android/app/jni/postal
-          MK=$(ls makefile Makefile GNUmakefile 2>/dev/null | head -n1)
+          MK=""
+          for f in makefile Makefile GNUmakefile; do
+            if [ -f "$f" ]; then MK="$f"; break; fi
+          done
           echo "Kullanilan makefile: $MK"
+          [ -n "$MK" ] || { echo "makefile bulunamadi"; ls; exit 1; }
           { printf 'LOCAL_SRC_FILES := '; grep -E '^[[:space:]]+[A-Za-z0-9_./]+\.cpp' "$MK" | tr -d ' \t\r\\' | tr '\n' ' '; echo; } > sources.mk
           echo "Kaynak dosyasi sayisi: $(grep -o '\.cpp' sources.mk | wc -l)"
           for f in $(sed 's/^LOCAL_SRC_FILES := //' sources.mk); do [ -f "$f" ] || echo "EKSIK DOSYA: $f"; done
@@ -100,9 +104,13 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -nE "error:|fatal error|undefined reference|What went wrong" -A2 build.log | head -80 || true
-          echo "=== Son satirlar ==="
-          tail -30 build.log
+          if [ -f build.log ]; then
+            grep -nE "error:|fatal error|undefined reference|What went wrong" -A2 build.log | head -80 || true
+            echo "=== Son satirlar ==="
+            tail -30 build.log
+          else
+            echo "build.log yok: hata Build APK adimindan once olustu, Prepare Android project adimina bak."
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
