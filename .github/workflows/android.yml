@@ -49,6 +49,7 @@ jobs:
           sed -i 's/android-19/android-21/g; s/minSdkVersion 19/minSdkVersion 21/' android/app/build.gradle
           sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" android/app/build.gradle
           sed -i 's/>Game</>Postal 1</' android/app/src/main/res/values/strings.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <application|' android/app/src/main/AndroidManifest.xml
 
           cd android/app/jni/postal
           MK=""
@@ -60,6 +61,29 @@ jobs:
           { printf 'LOCAL_SRC_FILES := '; grep -E '^[[:space:]]+[A-Za-z0-9_./]+\.cpp' "$MK" | tr -d ' \t\r\\' | tr '\n' ' '; echo; } > sources.mk
           echo "Kaynak dosyasi sayisi: $(grep -o '\.cpp' sources.mk | wc -l)"
           for f in $(sed 's/^LOCAL_SRC_FILES := //' sources.mk); do [ -f "$f" ] || echo "EKSIK DOSYA: $f"; done
+
+          cat > android_glue.cpp <<'GLUE'
+          #include <unistd.h>
+          #include <stdio.h>
+          #include <sys/stat.h>
+          #include <android/log.h>
+
+          __attribute__((constructor))
+          static void postal_android_init(void)
+          {
+              const char *dir = "/storage/emulated/0/Postal1";
+              mkdir(dir, 0777);
+              int ok = chdir(dir);
+              __android_log_print(ANDROID_LOG_INFO, "postal1", "chdir(%s) = %d", dir, ok);
+              if (ok == 0) {
+                  freopen("postal_log.txt", "w", stdout);
+                  dup2(fileno(stdout), fileno(stderr));
+                  setvbuf(stdout, NULL, _IONBF, 0);
+                  setvbuf(stderr, NULL, _IONBF, 0);
+              }
+          }
+          GLUE
+          echo 'LOCAL_SRC_FILES += android_glue.cpp' >> sources.mk
 
           cat > Android.mk <<'EOF'
           LOCAL_PATH := $(call my-dir)
@@ -111,6 +135,28 @@ jobs:
           else
             echo "build.log yok: hata Build APK adimindan once olustu, Prepare Android project adimina bak."
           fi
+
+      - name: Diagnose
+        if: always()
+        shell: bash
+        run: |
+          NM=$(find "$ANDROID_HOME/ndk" -name llvm-nm 2>/dev/null | head -n1 || true)
+          SO=$(find android/app/build -name libmain.so 2>/dev/null | head -n1 || true)
+          echo "NM=$NM"
+          echo "SO=$SO"
+          if [ -n "$NM" ] && [ -n "$SO" ]; then
+            echo "=== disa acik semboller ==="
+            "$NM" -D "$SO" | grep -E ' (SDL_main|main)$' || echo "SDL_main ve main sembolu YOK"
+          fi
+          echo "=== manifest izni ==="
+          grep -n "MANAGE_EXTERNAL" android/app/src/main/AndroidManifest.xml || echo "izin satiri YOK"
+          cd android/app/jni/postal || exit 0
+          echo "=== main tanimlari ==="
+          grep -rnE '^(int|void) +(SDL_)?main *\(' --include=*.cpp --include=*.c . | head -5 || true
+          echo "=== SDL.h include eden dosyalar ==="
+          grep -rlE 'include *[<"]SDL(_main)?\.h[>"]' --include=*.cpp --include=*.h . | head -10 || true
+          echo "=== yol ile ilgili ==="
+          grep -rnE 'chdir|getcwd|SDL_GetBasePath|SDL_GetPrefPath' --include=*.cpp --include=*.h . | head -20 || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
